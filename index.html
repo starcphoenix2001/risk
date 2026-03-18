@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MiniTransfer | Simple ETH DApp</title>
+    
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    
+    <!-- Babel for JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Tailwind Config to match our theme -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        border: "hsl(214.3 31.8% 91.4%)",
+                        input: "hsl(214.3 31.8% 91.4%)",
+                        ring: "hsl(221.2 83.2% 53.3%)",
+                        background: "hsl(0 0% 100%)",
+                        foreground: "hsl(222.2 84% 4.9%)",
+                        primary: {
+                            DEFAULT: "hsl(221.2 83.2% 53.3%)",
+                            foreground: "hsl(210 40% 98%)",
+                        },
+                        destructive: {
+                            DEFAULT: "hsl(0 84.2% 60.2%)",
+                            foreground: "hsl(210 40% 98%)",
+                        },
+                        muted: {
+                            DEFAULT: "hsl(210 40% 96.1%)",
+                            foreground: "hsl(215.4 16.3% 46.9%)",
+                        },
+                        accent: {
+                            DEFAULT: "hsl(210 40% 96.1%)",
+                            foreground: "hsl(222.2 47.4% 11.2%)",
+                        },
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background-color: #f8fafc;
+        }
+        /* Custom spinner animation */
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+        .animate-spin {
+            animation: spin 1s linear infinite;
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        // --- ICONS (SVG Components) ---
+        const IconWallet = ({ className }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/></svg>
+        );
+        const IconSend = ({ className }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+        );
+        const IconCheckCircle = ({ className }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+        );
+        const IconAlertCircle = ({ className }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>
+        );
+        const IconExternalLink = ({ className }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" x2="21" y1="14" y2="3"/></svg>
+        );
+        const IconLoader = ({ className }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+        );
+
+        // --- UTILS ---
+        const MIN_BALANCE_ETH = 0.01;
+        const TRANSFER_AMOUNT_ETH = "0.005";
+
+        const formatAddress = (addr) => `${addr.substring(0, 6)}...${addr.substring(addr.length - 4)}`;
+
+        const connectWallet = async () => {
+            if (!window.ethereum) throw new Error("MetaMask not installed");
+            const accounts = await window.ethereum.request({ method: 'eth_requestAccounts' });
+            return accounts[0];
+        };
+
+        const getBalance = async (address) => {
+            if (!window.ethereum) throw new Error("MetaMask not installed");
+            const balanceWei = await window.ethereum.request({
+                method: 'eth_getBalance',
+                params: [address, 'latest']
+            });
+            return parseInt(balanceWei, 16) / 1e18; // Convert Wei to ETH
+        };
+
+        const sendTransaction = async (to, amount) => {
+            if (!window.ethereum) throw new Error("MetaMask not installed");
+            
+            // Convert ETH to Hex Wei
+            const wei = Math.floor(amount * 1e18).toString(16);
+            
+            const txHash = await window.ethereum.request({
+                method: 'eth_sendTransaction',
+                params: [{
+                    from: window.ethereum.selectedAddress,
+                    to: to,
+                    value: `0x${wei}`,
+                }],
+            });
+            return txHash;
+        };
+
+        // --- COMPONENTS ---
+
+        const StatusAlert = ({ status, txHash, chainId }) => {
+            if (!status) return null;
+
+            const isError = status.type === 'error';
+            const isSuccess = status.type === 'success';
+            const isPending = status.type === 'pending';
+
+            let bgClass = isError ? "bg-red-50 border-red-200 text-red-800" : 
+                          isSuccess ? "bg-emerald-50 border-emerald-200 text-emerald-800" : 
+                          "bg-blue-50 border-blue-200 text-blue-800";
+            
+            let icon = isError ? <IconAlertCircle className="w-5 h-5" /> : 
+                       isSuccess ? <IconCheckCircle className="w-5 h-5" /> : 
+                       <IconLoader className="w-5 h-5 animate-spin" />;
+
+            // Default to Etherscan for Mainnet, simple logic for demo
+            const explorerUrl = chainId === 1 ? "https://etherscan.io/tx/" : 
+                                chainId === 11155111 ? "https://sepolia.etherscan.io/tx/" : "#";
+
+            return (
+                <div className={`p-4 rounded-lg border flex items-start gap-3 ${bgClass} mt-4`}>
+                    <div className="mt-0.5">{icon}</div>
+                    <div className="flex-1">
+                        <p className="font-medium text-sm">
+                            {isPending ? "Transaction Pending..." : 
+                             isSuccess ? "Transfer Successful!" : 
+                             "Error"}
+                        </p>
+                        <p className="text-xs opacity-90 mt-1">{status.message}</p>
+                        {isSuccess && txHash && (
+                            <a 
+                                href={`${explorerUrl}${txHash}`} 
+                                target="_blank" 
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 text-xs font-medium underline mt-2 hover:opacity-80"
+                            >
+                                View on Block Explorer <IconExternalLink className="w-3 h-3" />
+                            </a>
+                        )}
+                    </div>
+                </div>
+            );
+        };
+
+        const AddressInput = ({ value, onChange, error }) => {
+            return (
+                <div className="space-y-2">
+                    <label className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
+                        Recipient Address
+                    </label>
+                    <input
+                        type="text"
+                        placeholder="0x..."
+                        value={value}
+                        onChange={(e) => onChange(e.target.value)}
+                        className={`flex h-10 w-full rounded-md border px-3 py-2 text-sm ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${
+                            error ? 'border-red-500 focus-visible:ring-red-500' : 'border-input'
+                        }`}
+                    />
+                    {error && <p className="text-xs text-red-500">{error}</p>}
+                </div>
+            );
+        };
+
+        const App = () => {
+            const [account, setAccount] = useState(null);
+            const [balance, setBalance] = useState(0);
+            const [recipient, setRecipient] = useState("");
+            const [isLoading, setIsLoading] = useState(false);
+            const [status, setStatus] = useState(null);
+            const [chainId, setChainId] = useState(null);
+
+            // Validate Address
+            const isValidAddress = (addr) => /^0x[a-fA-F0-9]{40}$/.test(addr);
+            const addressError = recipient && !isValidAddress(recipient) ? "Invalid Ethereum address" : "";
+
+            // Check if transfer is allowed
+            const canTransfer = account && 
+                                balance >= MIN_BALANCE_ETH && 
+                                isValidAddress(recipient) && 
+                                !isLoading;
+
+            const handleConnect = async () => {
+                setIsLoading(true);
+                setStatus(null);
+                try {
+                    const address = await connectWallet();
+                    setAccount(address);
+                    const bal = await getBalance(address);
+                    setBalance(bal);
+                    
+                    // Get Chain ID
+                    const chainIdHex = await window.ethereum.request({ method: 'eth_chainId' });
+                    setChainId(parseInt(chainIdHex, 16));
+
+                } catch (err) {
+                    setStatus({ type: 'error', message: err.message });
+                } finally {
+                    setIsLoading(false);
+                }
+            };
+
+            const handleTransfer = async () => {
+                setIsLoading(true);
+                setStatus({ type: 'pending', message: 'Confirming transaction in wallet...' });
+                
+                try {
+                    const txHash = await sendTransaction(recipient, TRANSFER_AMOUNT_ETH);
+                    setStatus({ 
+                        type: 'success', 
+                        message: `Sent ${TRANSFER_AMOUNT_ETH} ETH to ${formatAddress(recipient)}.`,
+                        txHash: txHash
+                    });
+                    // Update balance after successful send
+                    const newBal = await getBalance(account);
+                    setBalance(newBal);
+                } catch (err) {
+                    setStatus({ type: 'error', message: err.message || "Transaction failed or rejected." });
+                } finally {
+                    setIsLoading(false);
+                }
+            };
+
+            return (
+                <div className="min-h-screen flex items-center justify-center p-4 bg-slate-50">
+                    <div className="w-full max-w-md bg-white rounded-xl shadow-lg border border-slate-200 overflow-hidden">
+                        {/* Header */}
+                        <div className="bg-indigo-600 p-6 text-center">
+                            <div className="bg-white/20 w-12 h-12 rounded-full flex items-center justify-center mx-auto mb-3 backdrop-blur-sm">
+                                <IconWallet className="w-6 h-6 text-white" />
+                            </div>
+                            <h1 className="text-2xl font-bold text-white">MiniTransfer</h1>
+                            <p className="text-indigo-100 text-sm mt-1">Simple ETH transfers</p>
+                        </div>
+
+                        {/* Content */}
+                        <div className="p-6 space-y-6">
+                            
+                            {/* Wallet Section */}
+                            <div className="space-y-3">
+                                {account ? (
+                                    <div className="flex flex-col items-center p-4 bg-slate-50 rounded-lg border border-slate-100">
+                                        <span className="text-xs text-slate-500 uppercase tracking-wider font-semibold">Connected</span>
+                                        <span className="text-indigo-600 font-mono font-medium mt-1">{formatAddress(account)}</span>
+                                        <div className="mt-2 text-sm">
+                                            Balance: <span className={`font-bold ${balance < MIN_BALANCE_ETH ? 'text-red-500' : 'text-emerald-600'}`}>
+                                                {balance.toFixed(4)} ETH
+                                            </span>
+                                        </div>
+                                        {balance < MIN_BALANCE_ETH && (
+                                            <p className="text-xs text-red-500 mt-2">
+                                                Min. {MIN_BALANCE_ETH} ETH required to transfer
+                                            </p>
+                                        )}
+                                    </div>
+                                ) : (
+                                    <button 
+                                        onClick={handleConnect}
+                                        disabled={isLoading}
+                                        className="w-full h-11 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-medium rounded-md transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                                    >
+                                        {isLoading ? <IconLoader className="animate-spin w-4 h-4" /> : <IconWallet className="w-4 h-4" />}
+                                        {isLoading ? "Connecting..." : "Connect Wallet"}
+                                    </button>
+                                )}
+                            </div>
+
+                            {/* Transfer Section */}
+                            {account && (
+                                <div className="space-y-4 pt-4 border-t border-slate-100">
+                                    <AddressInput 
+                                        value={recipient} 
+                                        onChange={setRecipient} 
+                                        error={addressError} 
+                                    />
+
+                                    <button 
+                                        onClick={handleTransfer}
+                                        disabled={!canTransfer}
+                                        className="w-full h-11 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-medium rounded-md transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-300"
+                                    >
+                                        {isLoading ? <IconLoader className="animate-spin w-4 h-4" /> : <IconSend className="w-4 h-4" />}
+                                        {isLoading ? "Sending..." : `Transfer ${TRANSFER_AMOUNT_ETH} ETH`}
+                                    </button>
+                                </div>
+                            )}
+
+                            {/* Status Alert */}
+                            <StatusAlert status={status} txHash={status?.txHash} chainId={chainId} />
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
